@@ -1,14 +1,12 @@
 # Builds the Dockerfile and pushes it to ghcr.io/2stacks/caddy-cloudflare.
-# PRs: build + smoke test only (nothing is pushed).
+# PRs (every PR, so `build` can be a required check on main): build + smoke
+# test only (nothing is pushed).
 # main: build, smoke test, push tags <caddy>-cf<plugin> and <caddy>, sign the
 # digest with cosign (keyless, GitHub OIDC).
 name: build
 
 on:
   pull_request:
-    paths:
-      - Dockerfile
-      - .github/workflows/build.yml
   push:
     branches: [main]
     paths:
