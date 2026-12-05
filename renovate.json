@@ -35,7 +35,7 @@
         "major"
       ],
       "prBodyNotes": [
-        "**Major version:** read the upgrade guide and every breaking change before merging; the build must pass and the image must still serve the 8 Caddy stacks in homelab-admin. Don't want it? Close the PR: Renovate skips this major until a newer one appears."
+        "**Major version:** read the upgrade guide and every breaking change before merging; the build must pass and the image must still serve the sites that use it. Don't want it? Close the PR: Renovate skips this major until a newer one appears."
       ]
     }
   ],
