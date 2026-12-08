@@ -1,6 +1,8 @@
 # Builds the Dockerfile and pushes it to ghcr.io/2stacks/caddy-cloudflare.
 # PRs (every PR, so `build` can be a required check on main): build + smoke
-# test only (nothing is pushed).
+# test only (nothing is pushed), then a Trivy comparison with the image main
+# publishes now (.github/scripts/cve_diff.py), kept as one PR comment: CVEs
+# the update fixes or adds.
 # main: build, smoke test, push tags <caddy>-cf<plugin> and <caddy>, sign the
 # digest with cosign (keyless, GitHub OIDC).
 name: build
@@ -24,6 +26,10 @@ concurrency:
 env:
   IMAGE: ghcr.io/2stacks/caddy-cloudflare
   CONTEXT: .
+  # Renovate keeps both lines current (customManagers in renovate.json).
+  TRIVY_VERSION: v0.77.0
+  TRIVY_SHA256: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+  TRIVY_NO_PROGRESS: "true"
 
 jobs:
   build:
@@ -33,10 +39,12 @@ jobs:
       contents: read
       packages: write   # push to GHCR (main only)
       id-token: write   # cosign keyless signing (main only)
+      pull-requests: write   # the Trivy comment (PRs only)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false   # don't leave the job token in .git/config
+          fetch-depth: 2   # a PR's merge commit: HEAD^1 is the base branch tip
 
       - name: Read versions from the Dockerfile
         id: v
@@ -84,6 +92,53 @@ jobs:
           [ "${{ github.event_name }}" = pull_request ] || ref="${IMAGE}@${{ steps.build.outputs.digest }}"
           docker run --rm "$ref" caddy version
           docker run --rm "$ref" caddy list-modules | grep -qx 'dns.providers.cloudflare'
+
+      # The image main publishes now: the <caddy>-cf<plugin> tag of the base
+      # branch's Dockerfile.
+      - name: Old image (the one main publishes)
+        id: old
+        if: github.event_name == 'pull_request'
+        run: |
+          df=$(git show "HEAD^1:$CONTEXT/Dockerfile")
+          caddy=$(echo "$df" | sed -nE 's/^FROM caddy:([0-9]+\.[0-9]+\.[0-9]+)@.*/\1/p')
+          plugin=$(echo "$df" | sed -nE 's/.*caddy-dns\/cloudflare@v([0-9]+\.[0-9]+\.[0-9]+).*/\1/p')
+          echo "ref=${IMAGE}:${caddy}-cf${plugin}" >> "$GITHUB_OUTPUT"
+
+      - name: Install Trivy (pinned version and sha256)
+        if: github.event_name == 'pull_request'
+        run: |
+          v="${TRIVY_VERSION#v}"
+          curl -sSfL -o "$RUNNER_TEMP/trivy.tgz" \
+            "https://github.com/aquasecurity/trivy/releases/download/${TRIVY_VERSION}/trivy_${v}_Linux-64bit.tar.gz"
+          echo "${TRIVY_SHA256}  $RUNNER_TEMP/trivy.tgz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/trivy-bin"
+          tar -xzf "$RUNNER_TEMP/trivy.tgz" -C "$RUNNER_TEMP/trivy-bin" trivy
+          echo "$RUNNER_TEMP/trivy-bin" >> "$GITHUB_PATH"
+
+      - name: Trivy, old image against new
+        if: github.event_name == 'pull_request'
+        run: |
+          trivy image --download-db-only
+          python3 .github/scripts/cve_diff.py "${{ steps.old.outputs.ref }}" \
+            "${IMAGE}:${{ steps.v.outputs.caddy }}-cf${{ steps.v.outputs.plugin }}" "$RUNNER_TEMP/cve"
+          cat "$RUNNER_TEMP/cve/report.md" >> "$GITHUB_STEP_SUMMARY"
+
+      # Update this workflow's earlier comment, or add one. A PR from a fork
+      # gets a read-only token: its report stays in the job summary.
+      - name: Post or update the Trivy comment
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          body="$RUNNER_TEMP/cve/comment.md"
+          id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- image-cve-diff -->"))) | .id' | head -n1)
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@"$body" --jq .html_url
+          else
+            gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -F body=@"$body" --jq .html_url
+          fi
 
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         if: github.event_name != 'pull_request'

@@ -15,7 +15,10 @@ plugin-only update rebuilds the same `<caddy version>` tag with a new digest.
 ## Build
 
 `.github/workflows/build.yml`: pull requests build and smoke-test only
-(`caddy version`, `dns.providers.cloudflare` module present). Pushes to
+(`caddy version`, `dns.providers.cloudflare` module present), then scan the
+new image with Trivy and compare it with the image `main` publishes now: one
+PR comment lists the CRITICAL and HIGH CVEs the update fixes or adds
+(`.github/scripts/cve_diff.py`; the full list is in the job summary). Pushes to
 `main` also push both tags and sign the digest with cosign (keyless).
 Base images are pinned `tag@sha256`, the plugin by version, and the
 workflow's actions by commit SHA; Renovate keeps them current.
